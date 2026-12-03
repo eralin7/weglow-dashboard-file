@@ -2337,12 +2337,22 @@ const CASH_SPLIT_KEYS = ['col', 'kids'];
 // qty × РРЦ — так скидки и возвраты распределяются по товарам поровну.
 // dir — направление (переключатель «Продукт»), group — колонка «Товары» в
 // таблице РОПов, short — подпись в карточках.
+// Sorbic 300 ml (с 18.11.2026) — вне направлений и групп: dir 'other' (своя
+// строка в кассе под «Продажами»), group null; name — подпись в «Товарах»
+// (у старых товаров подпись — имя из снимка AmoCRM, _SNAP_PRODUCT_KEY).
 const PRODUCT_PRICE_DIR = {
   'коллаген красный':   { price: 32000, dir: 'col',  group: 'col',    short: 'Красный'   },
   'коллаген синий':     { price: 28000, dir: 'col',  group: 'col',    short: 'Синий'     },
   'коллаген кофе':      { price: 38500, dir: 'col',  group: 'coffee', short: 'Кофе'      },
   'мини коллаген кофе': { price: 7500,  dir: 'col',  group: 'coffee', short: 'Мини кофе' },
   'умми':               { price: 37000, dir: 'kids', group: 'ummi',   short: 'Умми'      },
+  'sorbic 300 ml':      { price: 14500, dir: 'other', group: null,    short: 'Sorbic', name: 'Sorbic 300 ml' },
+};
+// Товары, которые уходят только подарком (0 ₸, в выручку не идут): косметика
+// PSA. Ключ — как в разбивке по сделкам (_ERA_PROD_IDX[…].g), значение — подпись.
+const GIFT_ONLY_PRODUCTS = {
+  'psa the most':      'PSA The Most',
+  'psa silver lining': 'PSA Silver Lining',
 };
 // Группы товаров для таблицы РОПов («кто сколько продаёт коллагена, кофе, умми»).
 const PRODUCT_GROUPS = [
@@ -2897,13 +2907,16 @@ function _mergedRaw(buckets = null) {
 //     компания: касса дня воронки / бакета × доли товаров за день
 //     (_ERA_PIPE_BUDGET × _ERA_PIPE_PRODUCTS либо RAW × PRODUCTS). Касса дня
 //     без товаров — в направление воронки (noProd).
-// → { col, kids: {cash, units, deals}, byProduct[label]: {cash, units},
+// → { col, kids, other (Sorbic): {cash, units, deals}, byProduct[label]: {cash, units},
 //     groups[key]: {cash, units, deals}, unassigned, noProd,
+//     gifts[key] — подарки Sorbic / PSA, шт (только из разбивки по сделкам;
+//       подарки старых товаров — PRODUCTS[…].giftDaily),
 //     dealsKnown — число сделок с товаром известно за все даты,
 //     covered — данные есть за все даты (false: отдел без разбивки по сделкам) }
 function _productCash(dates, names = null) {
   const out = { col: { cash: 0, units: 0, deals: 0 }, kids: { cash: 0, units: 0, deals: 0 },
-                byProduct: {}, groups: {}, unassigned: 0, noProd: 0, dealsKnown: true, covered: true };
+                other: { cash: 0, units: 0, deals: 0 },
+                byProduct: {}, groups: {}, gifts: {}, unassigned: 0, noProd: 0, dealsKnown: true, covered: true };
   for (const g of PRODUCT_GROUPS) out.groups[g.key] = { cash: 0, units: 0, deals: 0 };
   const add = (label, units, cash) => {
     const pc = PRODUCT_PRICE_DIR[label];
@@ -2911,7 +2924,7 @@ function _productCash(dates, names = null) {
     const bp = out.byProduct[label] || (out.byProduct[label] = { cash: 0, units: 0 });
     bp.units += units; bp.cash += cash;
     out[pc.dir].units += units; out[pc.dir].cash += cash;
-    out.groups[pc.group].units += units; out.groups[pc.group].cash += cash;
+    if (pc.group) { out.groups[pc.group].units += units; out.groups[pc.group].cash += cash; }
   };
   // Запасной путь: одна ячейка (день × бакет / воронка) — штуки → доли → касса.
   const cell = (B, qtyByLabel, bucket) => {
@@ -2930,6 +2943,7 @@ function _productCash(dates, names = null) {
       for (const r of (_ERA_PROD_IDX[d] || [])) {
         if (names && !_eraRowRopMatch(r.mgr, d, names)) continue;
         for (const label in r.u) add(label, r.u[label], r.c[label] || 0);
+        for (const k in r.g) out.gifts[k] = (out.gifts[k] || 0) + r.g[k];
         out.unassigned += r.cNone;
         out.col.deals += r.dDirCol; out.kids.deals += r.dUmmi;
         out.groups.col.deals += r.dCol; out.groups.coffee.deals += r.dCoffee; out.groups.ummi.deals += r.dUmmi;
@@ -3119,6 +3133,8 @@ function aggregate(pk,from,to){
     cashSplit: _pc.covered
       ? CASH_SPLIT_KEYS.map(k => ({ key:k, label:DIRECTIONS[k].label, color:DIRECTIONS[k].color,
                                     budget:_pc[k].cash, units:_pc[k].units }))
+          // Sorbic — вне направлений: раньше его касса сидела в «Без товара».
+          .concat(_pc.other.cash >= 1 ? [{ key:'other', label:'Sorbic', color:'#0d9488', budget:_pc.other.cash, units:_pc.other.units }] : [])
           .concat(_pc.unassigned >= 1 ? [{ key:'none', label:'Без товара', color:'#94a3b8', budget:_pc.unassigned, units:null }] : [])
       : null,
     // Первичные / повторные лиды и продажи (null — нет данных, см. _custSplit).
@@ -6905,12 +6921,17 @@ window.loadEraCrmCustomerSplit = loadEraCrmCustomerSplit;
 // сделки поделена между её товарами по qty × РРЦ на сервере; строки — день ×
 // воронка × менеджер, поэтому товары видны и по отделам.
 // _ERA_PROD_IDX['DD.MM.YYYY'] = [{ mgr, bucket, u: {label: шт}, c: {label: ₸},
-//   cNone — касса сделок без товарных полей,
+//   g: {ключ: шт} — подарки Sorbic / PSA (gift_*, era-crm 2026-12-03-zzzz-…),
+//   cNone — касса сделок без товарных полей (cash_none за вычетом cash_sorbic:
+//     в RPC доля Sorbic входит в cash_none),
 //   dCol / dCoffee / dUmmi — сделок с товаром группы (PRODUCT_GROUPS),
 //   dDirCol — сделок с любым товаром направления «Коллаген» }].
-// RPC ещё нет в базе — 'missing': _productCash считает запасным путём.
+// RPC ещё нет в базе — 'missing': _productCash считает запасным путём. Колонок
+// Sorbic / PSA в RPC ещё нет — они нули, Sorbic остаётся в «Без товара».
 const _PROD_RPC_FIELDS = [['red', 'коллаген красный'], ['blue', 'коллаген синий'], ['coffee', 'коллаген кофе'],
-                          ['mini', 'мини коллаген кофе'], ['ummi', 'умми']];
+                          ['mini', 'мини коллаген кофе'], ['ummi', 'умми'], ['sorbic', 'sorbic 300 ml']];
+const _PROD_RPC_GIFTS  = [['gift_sorbic', 'sorbic 300 ml'], ['gift_psa_most', 'psa the most'],
+                          ['gift_psa_silver', 'psa silver lining']];
 let _ERA_PROD_IDX = {};
 let _ERA_PROD_STATE = 'none';   // 'none' | 'ok' | 'missing' | 'error'
 async function loadEraCrmProductSplit() {
@@ -6937,8 +6958,10 @@ async function loadEraCrmProductSplit() {
         const units = Number(r['units_' + k]) || 0, cash = Number(r['cash_' + k]) || 0;
         if (units || cash) { u[label] = units; c[label] = cash; }
       }
-      (idx[date] || (idx[date] = [])).push({ mgr: r.manager_name || '', bucket, u, c,
-        cNone: Number(r.cash_none) || 0,
+      const g = {};
+      for (const [col, key] of _PROD_RPC_GIFTS) { const n = Number(r[col]) || 0; if (n) g[key] = n; }
+      (idx[date] || (idx[date] = [])).push({ mgr: r.manager_name || '', bucket, u, c, g,
+        cNone: Math.max(0, (Number(r.cash_none) || 0) - (Number(r.cash_sorbic) || 0)),
         dCol: Number(r.deals_col) || 0, dCoffee: Number(r.deals_coffee) || 0, dUmmi: Number(r.deals_ummi) || 0,
         dDirCol: Number(r.deals_dir_col) || 0 });
       n++;
@@ -8383,13 +8406,18 @@ function renderProdByRop() {
   const keyName = Object.fromEntries(Object.entries(_SNAP_PRODUCT_KEY).map(([n, k]) => [k, n]));
   const prodTotals = {};
   const prodRevenue = {};
+  // Подпись товара: имя из снимка AmoCRM, у новых (Sorbic) — PRODUCT_PRICE_DIR.name,
+  // у подарочной косметики — GIFT_ONLY_PRODUCTS.
+  const nameOf = key => keyName[key] || (PRODUCT_PRICE_DIR[key] && PRODUCT_PRICE_DIR[key].name)
+                      || GIFT_ONLY_PRODUCTS[key] || key;
   for (const [key, v] of Object.entries(pcash.byProduct)) {
     if (!(v.units > 0)) continue;
-    const name = keyName[key] || key;
+    const name = nameOf(key);
     prodTotals[name]  = (prodTotals[name]  || 0) + v.units;
     prodRevenue[name] = (prodRevenue[name] || 0) + v.cash;
   }
-  // Подарки (уходят по 1 ₸, в выручку не идут) — из PRODUCTS, как и раньше.
+  // Подарки (уходят по 1 ₸ / PSA — 0 ₸, в выручку не идут): старые товары — из
+  // PRODUCTS, Sorbic и PSA — из разбивки по сделкам (pcash.gifts).
   const prodGifts = {};
   for (const crm of crmKeys) {
     for (const [name, info] of Object.entries(PRODUCTS?.[crm] || {})) {
@@ -8397,6 +8425,9 @@ function renderProdByRop() {
       for (const d of dates) gifts += (info.giftDaily || {})[d] || 0;
       if (gifts > 0) prodGifts[name] = (prodGifts[name] || 0) + gifts;
     }
+  }
+  for (const [key, n] of Object.entries(pcash.gifts)) {
+    if (n > 0) { const name = nameOf(key); prodGifts[name] = (prodGifts[name] || 0) + n; }
   }
 
   // Sort by value descending
@@ -8435,7 +8466,11 @@ function renderProdByRop() {
     }
   });
 
-  const grandGifts = labels.reduce((s, name) => s + (prodGifts[name] || 0), 0);
+  // Товары, которые за период ушли только подарком (PSA, иногда Sorbic): в
+  // кольце их нет (продано 0 шт), в легенде — строкой после проданных.
+  const giftOnly = Object.entries(prodGifts).filter(([name]) => !(prodTotals[name] > 0))
+    .sort((a, b) => b[1] - a[1]);
+  const grandGifts = Object.values(prodGifts).reduce((s, n) => s + n, 0);
   // Одна компактная строка на товар: название + выручка, под ней штуки, доля
   // и подарки. Раньше на каждый товар уходило по три строки, и карточка была
   // вдвое выше соседнего графика.
@@ -8452,7 +8487,12 @@ function renderProdByRop() {
       <span class="pl-rev">${rev} ₸</span>
       <span class="pl-meta">${values[i].toLocaleString('ru-RU')} шт · ${pct}%${giftHtml}</span>
     </div>`;
-  }).join('') + `<div class="pl-total">
+  }).join('') + giftOnly.map(([name, n]) => `<div class="pl-row" title="${name}: только подарком, в выручку не входит">
+      <span class="pl-dot" style="background:#d8b4fe"></span>
+      <span class="pl-name">${_prodShortName(name)}</span>
+      <span class="pl-rev" style="color:var(--muted)">—</span>
+      <span class="pl-meta">только подарком<span class="pl-gift">🎁 +${n.toLocaleString('ru-RU')}</span></span>
+    </div>`).join('') + `<div class="pl-total">
     <span>Продано: ${grandTotal.toLocaleString('ru-RU')} шт</span>
     <span class="pl-total-sum">${Math.round(grandRevenue).toLocaleString('ru-RU')} ₸</span>
   </div>` + (noProdRevenue >= 1 ? `<div class="pl-sub">
