@@ -1625,6 +1625,11 @@ table.dt.dt-stick.sum-tbl tr.st-sel td:first-child { background: linear-gradient
 .tm-sub-h { font-size: 11px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); padding: 10px 0 2px; }
 .tm-sub-h.tm-sub-bad { color: #dc2626; margin-top: 6px; border-top: 1px dashed var(--line); }
 .tm-tbl-wrap { overflow-x: auto; }
+.tm-all { display: none; padding: 4px 20px 6px; max-height: 520px; overflow-y: auto; }
+.tm-card.tm-open .tm-top { display: none; }
+.tm-card.tm-open .tm-all { display: block; }
+.tm-more { display: block; width: calc(100% - 40px); margin: 0 20px 14px; padding: 7px 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.tm-more:hover { color: var(--ink); border-color: var(--muted); }
 .tm-tbl-wrap table.dt td, .tm-tbl-wrap table.dt th { white-space: nowrap; }
 </style>
 <link rel="stylesheet" href="theme.css">
@@ -5837,6 +5842,14 @@ function _tmPrevPeriod(per) {
 const _tmDays = m => m.start ? `${m.days} дн.` : 'без продаж';
 // Рост выручки к прошлому периоду: «+1 234 ₸ · +12%».
 const _tmDelta = (d, pct) => `${d > 0 ? '+' : d < 0 ? '−' : ''}${fmt(Math.abs(d))} ₸${pct === null ? '' : ` · ${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct).toFixed(0)}%`}`;
+// Раскрытые карточки «Показать всех» — переживают автообновление (раз в 5 мин).
+const _tmOpen = new Set();
+function _tmToggleAll(btn) {
+  const c = btn.closest('.tm-card');
+  const open = c.classList.toggle('tm-open');
+  open ? _tmOpen.add(c.dataset.k) : _tmOpen.delete(c.dataset.k);
+  btn.textContent = open ? 'Свернуть' : btn.dataset.lbl;
+}
 function renderMgrTeams() {
   const el = document.getElementById('mgr-teams');
   if (!el) return;
@@ -5902,14 +5915,21 @@ function renderMgrTeams() {
   const rowsHTML = (list, val, color, worst, empty = 'Нет данных за период') => list.length ? list.map((m, i) => `<div class="tm-top-row" data-mgr="${_esc(m.srcName)}" data-prod="${_esc(m.crm || '')}">
       <span class="tm-rank${!worst && i < 3 ? ' tm-medal' : ''}">${!worst && i < 3 ? medal[i] : i + 1}</span>
       <span class="tm-name">${_esc(m.name)}<small style="color:${ROP_COLORS[m.rop] || 'var(--muted)'}">${_esc(m.rop || '—')} · ${_tmDays(m)}</small></span>
-      <span class="tm-val" style="color:${color}">${val(m)}</span>
+      <span class="tm-val" style="color:${typeof color === 'function' ? color(m) : color}">${val(m)}</span>
     </div>`).join('') : `<div class="tm-none">${empty}</div>`;
-  const card = (tm, title, cap, best, worst, val, labels = ['Лучшие 5', 'Худшие 5'], empty) => `<div class="card">
+  // «Показать всех» — весь отбор карточки одним списком, от лучшего к худшему.
+  const card = (tm, title, cap, best, worst, val, labels = ['Лучшие 5', 'Худшие 5'], empty, all = [], allColor = tm.color) => {
+    const k = `${tm.key}|${title}`, open = _tmOpen.has(k) && all.length;
+    const lbl = `Показать всех · ${all.length}`;
+    return `<div class="card tm-card${open ? ' tm-open' : ''}" data-k="${_esc(k)}">
       <div class="card-hdr"><span class="card-title">${dot(tm.color)}${tm.label} · ${title}</span></div>
       ${cap ? `<div class="tm-top-cap">${cap}</div>` : ''}
       <div class="tm-top"><div class="tm-sub-h">${labels[0]}</div>${rowsHTML(best, val, tm.color, false, empty)}
         <div class="tm-sub-h tm-sub-bad">${labels[1]}</div>${rowsHTML(worst, val, '#dc2626', true, empty)}</div>
+      ${all.length > best.length + worst.length ? `<div class="tm-all">${rowsHTML(all, val, allColor, false)}</div>
+      <button class="tm-more" data-lbl="${lbl}" onclick="_tmToggleAll(this)">${open ? 'Свернуть' : lbl}</button>` : ''}
     </div>`;
+  };
   const split = (list, cmpBest, cmpWorst) => {
     const best = list.slice().sort(cmpBest).slice(0, 5);
     const inBest = new Set(best);
@@ -5921,6 +5941,8 @@ function renderMgrTeams() {
         return { cap: prev ? `${prev.curRange} к прошлому периоду: ${prev.name ? prev.name + ' · ' : ''}${prev.range}${prev.partial ? ' (столько же дней)' : ''} · кто работал в обоих` : 'нет прошлого периода',
                  best:  pool.filter(m => m.delta > 0).sort((a, b) => b.delta - a.delta).slice(0, 5),
                  worst: pool.filter(m => m.delta < 0).sort((a, b) => a.delta - b.delta).slice(0, 5),
+                 all:   pool.slice().sort((a, b) => b.delta - a.delta || b.budget - a.budget),
+                 allColor: m => m.delta < 0 ? '#dc2626' : m.delta > 0 ? undefined : 'var(--muted)',
                  labels: ['Растут', 'Падают'],
                  empty: !prev ? 'Нет прошлого периода' : !prevBy.size ? 'Нет данных за прошлый период' : 'Никого' };
       }, val: m => `${_tmDelta(m.delta, m.deltaPct)}<small>${fmtM(m.prevBudget)} → ${fmtM(m.budget)}</small>` },
@@ -5930,25 +5952,31 @@ function renderMgrTeams() {
         const best = pool.filter(m => m.deals > 0).sort((a, b) => b.conv - a.conv || b.deals - a.deals).slice(0, 5);
         const inBest = new Set(best);
         return { cap: `от ${min} ${_ruPlural(min, 'лида', 'лидов', 'лидов')} за период`, best,
-                 worst: pool.filter(m => !inBest.has(m)).sort((a, b) => a.conv - b.conv || b.leads - a.leads).slice(0, 5) };
+                 worst: pool.filter(m => !inBest.has(m)).sort((a, b) => a.conv - b.conv || b.leads - a.leads).slice(0, 5),
+                 all: pool.slice().sort((a, b) => b.conv - a.conv || b.deals - a.deals) };
       }, val: m => `${m.conv.toFixed(1)}%<small>${fmt(m.deals)} из ${fmt(m.leads)} лидов</small>` },
     { title: 'Средний чек', build: list => {
         const min = Math.max(2, Math.round(median(list.map(m => m.deals)) / 2));
+        const pool = list.filter(m => m.deals >= min);
         return { cap: `от ${min} ${_ruPlural(min, 'сделки', 'сделок', 'сделок')} за период`,
-                 ...split(list.filter(m => m.deals >= min), (a, b) => b.avg - a.avg, (a, b) => a.avg - b.avg) };
+                 ...split(pool, (a, b) => b.avg - a.avg, (a, b) => a.avg - b.avg),
+                 all: pool.slice().sort((a, b) => b.avg - a.avg) };
       }, val: m => `${fmtM(m.avg)}<small>${fmt(m.deals)} ${_ruPlural(m.deals, 'сделка', 'сделки', 'сделок')}</small>` },
     { title: 'Сумма', build: list => {
         const min = Math.max(5, Math.round(median(list.map(m => m.leads)) / 2));
         const best = list.filter(m => m.deals > 0).sort((a, b) => b.budget - a.budget).slice(0, 5);
         const inBest = new Set(best);
         return { cap: `худшие — от ${min} ${_ruPlural(min, 'лида', 'лидов', 'лидов')} за период`, best,
-                 worst: list.filter(m => m.leads >= min && !inBest.has(m)).sort((a, b) => a.budget - b.budget || b.leads - a.leads).slice(0, 5) };
+                 worst: list.filter(m => m.leads >= min && !inBest.has(m)).sort((a, b) => a.budget - b.budget || b.leads - a.leads).slice(0, 5),
+                 all: list.slice().sort((a, b) => b.budget - a.budget || b.deals - a.deals) };
       }, val: m => `${fmtM(m.budget)}<small>${fmt(m.deals)} ${_ruPlural(m.deals, 'сделка', 'сделки', 'сделок')} · ${fmt(m.leads)} лидов</small>` },
   ];
   for (const mt of metrics) {
     html += `<div class="tm-cols">${MGR_TEAMS.map(tm => {
       const b = mt.build(teams[tm.key]);
-      return card(tm, mt.title, b.cap, b.best, b.worst, mt.val, b.labels, b.empty);
+      const ac = b.allColor;
+      return card(tm, mt.title, b.cap, b.best, b.worst, mt.val, b.labels, b.empty, b.all,
+                  ac ? m => ac(m) || tm.color : tm.color);
     }).join('')}</div>`;
   }
 
