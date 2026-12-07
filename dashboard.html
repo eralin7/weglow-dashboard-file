@@ -1622,6 +1622,8 @@ table.dt.dt-stick.sum-tbl tr.st-sel td:first-child { background: linear-gradient
 .tm-val { text-align: right; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tm-val small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); }
 .tm-none { color: var(--muted); font-size: 13px; padding: 12px 0; }
+.tm-sub-h { font-size: 11px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); padding: 10px 0 2px; }
+.tm-sub-h.tm-sub-bad { color: #dc2626; margin-top: 6px; border-top: 1px dashed var(--line); }
 .tm-tbl-wrap { overflow-x: auto; }
 .tm-tbl-wrap table.dt td, .tm-tbl-wrap table.dt th { white-space: nowrap; }
 </style>
@@ -5746,22 +5748,38 @@ function _mgrFirstDays() {
   }
   return first;
 }
-// Состав команд за период: { junior: [...], old: [...] }, у человека
-// { name, srcName, crm, rop, leads, deals, budget, conv, avg, start, days }.
-function _mgrTeamsData(from, to) {
+// В командах только продавцы (просьба владельца 07.12.2026: «убери админов,
+// РОПов и партнёров»): роль в CRM — менеджер (_ERA_STAFF_ROLES — все прочие
+// роли), есть отдел продаж (группа РОПа; без группы — Admin, «Асем Директор»,
+// «Арай Маркетинг» и т.п.), не партнёры / бот / забота, не аккаунт «РОП …».
+function _tmIsSeller(name) {
+  if (_isRopAccount(name) || _mgrCatOf(name) !== 'sales') return false;
+  if (_ERA_STAFF_ROLES.has(String(name).trim())) return false;
+  return !!getRop(name);
+}
+// Продавцы за период одной строкой на человека (двойники «Имя (Аяулым)»
+// склеены): имя → { name, srcName, crm, leads, deals, budget }. Фильтры шапки
+// «Группа» и «Продукт» — как у рейтинга.
+function _tmMerged(from, to) {
   const scope = activeMgrRop === 'all' ? 'cat:sales' : activeMgrRop;
   const byName = new Map();
   for (const m of aggregateManagersByRop(scope, activeMgrProdSub, from, to)) {
     const name = _sellerBaseName(m.name);
-    if (_isRopAccount(name) || _mgrCatOf(name) !== 'sales') continue;
+    if (!_tmIsSeller(name)) continue;
     const cur = byName.get(name) || { name, srcName: m.name, crm: m._crm, leads: 0, deals: 0, budget: 0, _top: -1 };
     cur.leads += m.leads || 0; cur.deals += m.deals || 0; cur.budget += m.budget || 0;
     if ((m.budget || 0) > cur._top) { cur._top = m.budget || 0; cur.srcName = m.name; cur.crm = m._crm; }
     byName.set(name, cur);
   }
+  return byName;
+}
+function _tmTodayISO() { return _sprISOofDate(new Date()); }
+// Состав команд за период: { junior: [...], old: [...] }, у человека
+// { name, srcName, crm, rop, leads, deals, budget, conv, avg, start, days }.
+function _mgrTeamsData(from, to) {
+  const byName = _tmMerged(from, to);
   const first = _mgrFirstDays();
-  const t = new Date();
-  const todayISO = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  const todayISO = _tmTodayISO();
   const toISO = _ropSplitISO(to);
   const endISO = toISO < todayISO ? toISO : todayISO;
   const dayMs = iso => Date.parse(iso + 'T00:00:00Z');
@@ -5778,7 +5796,47 @@ function _mgrTeamsData(from, to) {
   }
   return teams;
 }
+// Прошлый период для «Роста» — того же вида, что выбран в фильтре: день →
+// день до него, спринт → прошлый спринт, марафон → прошлый марафон, месяц →
+// прошлый месяц, год (01.01–31.12) → прошлый год, остальное (7 дней, свой
+// диапазон, каникулы) → столько же дней прямо перед ним. Период ещё идёт —
+// сравниваем столько же первых дней (Декабрь 01–07 против Ноября 01–07).
+// null — период целиком в будущем.
+function _tmPrevPeriod(per) {
+  const todayISO = _tmTodayISO();
+  const fISO = _ropSplitISO(per.from), tISO = _ropSplitISO(per.to);
+  const done = tISO < todayISO;
+  const curTo = done ? tISO : todayISO;
+  if (fISO > curTo) return null;
+  const span = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5) + 1;
+  const n = span(fISO, curTo), len = span(fISO, tISO);
+  const lastDay = iso => { const [y, m] = iso.split('-').map(Number); return `${iso.slice(0, 8)}${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
+  const pre = String(per.preset || '');
+  let pf, pt, name = '', mm;
+  if ((mm = pre.match(/^sprint_(\d+)$/)) && sprintByNum(+mm[1] - 1)) {
+    const sp = sprintByNum(+mm[1] - 1); pf = sp.fromISO; pt = sp.toISO; name = _sprBtn(sp);
+  } else if ((mm = pre.match(/^marathon_(\d+)$/)) && _marathonRange(+mm[1] - 1)) {
+    const r = _marathonRange(+mm[1] - 1); pf = r.fromISO; pt = r.toISO; name = `Марафон ${+mm[1] - 1}`;
+  } else if (fISO.slice(5) === '01-01' && tISO.slice(5) === '12-31' && fISO.slice(0, 4) === tISO.slice(0, 4)) {
+    const y = +fISO.slice(0, 4) - 1; pf = `${y}-01-01`; pt = `${y}-12-31`; name = `${y} год`;
+  } else if (fISO.slice(8) === '01' && tISO === lastDay(fISO)) {
+    const [y, m] = fISO.split('-').map(Number);
+    const d = new Date(y, m - 2, 1);
+    pf = _sprISOofDate(d); pt = lastDay(pf); name = `${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
+  } else {
+    pt = _sprAddDays(fISO, -1); pf = _sprAddDays(fISO, -len);
+    name = len > 1 ? '' : fISO === todayISO ? 'вчера' : fISO === _sprAddDays(todayISO, -1) ? 'позавчера' : '';
+  }
+  let partial = false;
+  if (!done) { const cut = _sprAddDays(pf, n - 1); if (cut < pt) { pt = cut; partial = true; } }
+  const y0 = todayISO.slice(0, 4);
+  const show = iso => iso.slice(0, 4) === y0 ? _sprShort(iso) : _sprDisp(iso);
+  const rng = (a, b) => a === b ? show(a) : `${show(a)}–${show(b)}`;
+  return { from: _sprDisp(pf), to: _sprDisp(pt), name, range: rng(pf, pt), curRange: rng(fISO, curTo), partial };
+}
 const _tmDays = m => m.start ? `${m.days} дн.` : 'без продаж';
+// Рост выручки к прошлому периоду: «+1 234 ₸ · +12%».
+const _tmDelta = (d, pct) => `${d > 0 ? '+' : d < 0 ? '−' : ''}${fmt(Math.abs(d))} ₸${pct === null ? '' : ` · ${pct > 0 ? '+' : pct < 0 ? '−' : ''}${Math.abs(pct).toFixed(0)}%`}`;
 function renderMgrTeams() {
   const el = document.getElementById('mgr-teams');
   if (!el) return;
@@ -5788,12 +5846,22 @@ function renderMgrTeams() {
     : cat ? MGR_CATS[cat].label : (ROP_GROUPS[activeMgrRop]?.label || activeMgrRop);
   const prodLabel = activeMgrProdSub !== 'all' ? ' · ' + activeMgrProdSub : '';
   let html = `<div class="view-hdr"><h2>Junior / Old</h2><p>${_esc(activeMgrPeriod.label)} · ${_esc(scopeLabel)}${_esc(prodLabel)}</p></div>
-    <div class="tm-rule">Junior — работают до ${TEAM_JUNIOR_DAYS} дней, Old — больше ${TEAM_JUNIOR_DAYS} дней. Стаж — от первой продажи по последний день периода (как в «На увольнение»); продаж ещё не было — Junior.</div>`;
+    <div class="tm-rule">Junior — работают до ${TEAM_JUNIOR_DAYS} дней, Old — больше ${TEAM_JUNIOR_DAYS} дней. Стаж — от первой продажи по последний день периода (как в «На увольнение»); продаж ещё не было — Junior. Только менеджеры отдела продаж: без админов, РОПов, партнёров и аккаунтов без отдела.</div>`;
   if (cat && cat !== 'sales') {
     el.innerHTML = html + `<div class="card card-pad tm-none">Команды Junior и Old — только для отдела продаж. В «Группе» выберите «Все», «ОП» или РОПа.</div>`;
     return;
   }
   const teams = _mgrTeamsData(from, to);
+  // Прошлый период — для «Роста»: те же люди, выручка тогда.
+  const prev = _tmPrevPeriod(activeMgrPeriod);
+  const prevBy = prev ? _tmMerged(prev.from, prev.to) : new Map();
+  for (const list of Object.values(teams)) for (const m of list) {
+    const p = prevBy.get(m.name);
+    m.prevActive = !!(p && (p.leads > 0 || p.deals > 0));
+    m.prevBudget = p ? p.budget : 0;
+    m.delta = m.budget - m.prevBudget;
+    m.deltaPct = m.prevBudget > 0 ? m.delta / m.prevBudget * 100 : null;
+  }
   const sum = list => {
     const leads = list.reduce((s, m) => s + m.leads, 0), deals = list.reduce((s, m) => s + m.deals, 0);
     const budget = list.reduce((s, m) => s + m.budget, 0);
@@ -5823,45 +5891,69 @@ function renderMgrTeams() {
       }).join('')}</tr>`;
     }).join('') + `</tbody></table></div>`;
 
-  // ── Топ-5 по конверсии, среднему чеку и сумме ──
+  // ── Карточки «лучшие 5 / худшие 5» ──
   // Конверсия и чек — только у тех, у кого хватает лидов / сделок (половина
   // медианы команды, не меньше 5 лидов / 2 сделок): 1 лид → 1 сделка = 100%
-  // ничего не говорит о менеджере.
+  // ничего не говорит о менеджере. Худшие по сумме — среди тех, у кого тоже
+  // хватает лидов (был шанс продать). Кто попал в лучшие, в худших не
+  // повторяется (в маленькой команде списки иначе пересекаются).
   const median = arr => { const s = arr.filter(x => x > 0).sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; };
   const medal = ['🥇', '🥈', '🥉'];
-  const topCard = (tm, title, cap, list, val) => `<div class="card">
+  const rowsHTML = (list, val, color, worst, empty = 'Нет данных за период') => list.length ? list.map((m, i) => `<div class="tm-top-row" data-mgr="${_esc(m.srcName)}" data-prod="${_esc(m.crm || '')}">
+      <span class="tm-rank${!worst && i < 3 ? ' tm-medal' : ''}">${!worst && i < 3 ? medal[i] : i + 1}</span>
+      <span class="tm-name">${_esc(m.name)}<small style="color:${ROP_COLORS[m.rop] || 'var(--muted)'}">${_esc(m.rop || '—')} · ${_tmDays(m)}</small></span>
+      <span class="tm-val" style="color:${color}">${val(m)}</span>
+    </div>`).join('') : `<div class="tm-none">${empty}</div>`;
+  const card = (tm, title, cap, best, worst, val, labels = ['Лучшие 5', 'Худшие 5'], empty) => `<div class="card">
       <div class="card-hdr"><span class="card-title">${dot(tm.color)}${tm.label} · ${title}</span></div>
       ${cap ? `<div class="tm-top-cap">${cap}</div>` : ''}
-      <div class="tm-top">${list.length ? list.map((m, i) => `<div class="tm-top-row" data-mgr="${_esc(m.srcName)}" data-prod="${_esc(m.crm || '')}">
-          <span class="tm-rank${i < 3 ? ' tm-medal' : ''}">${i < 3 ? medal[i] : i + 1}</span>
-          <span class="tm-name">${_esc(m.name)}<small style="color:${ROP_COLORS[m.rop] || 'var(--muted)'}">${_esc(m.rop || '—')} · ${_tmDays(m)}</small></span>
-          <span class="tm-val" style="color:${tm.color}">${val(m)}</span>
-        </div>`).join('') : '<div class="tm-none">Нет данных за период</div>'}</div>
+      <div class="tm-top"><div class="tm-sub-h">${labels[0]}</div>${rowsHTML(best, val, tm.color, false, empty)}
+        <div class="tm-sub-h tm-sub-bad">${labels[1]}</div>${rowsHTML(worst, val, '#dc2626', true, empty)}</div>
     </div>`;
+  const split = (list, cmpBest, cmpWorst) => {
+    const best = list.slice().sort(cmpBest).slice(0, 5);
+    const inBest = new Set(best);
+    return { best, worst: list.filter(m => !inBest.has(m)).sort(cmpWorst).slice(0, 5) };
+  };
   const metrics = [
-    { title: 'Топ-5 по конверсии', build: list => {
+    { title: 'Рост выручки', build: list => {
+        const pool = list.filter(m => m.prevActive);
+        return { cap: prev ? `${prev.curRange} к прошлому периоду: ${prev.name ? prev.name + ' · ' : ''}${prev.range}${prev.partial ? ' (столько же дней)' : ''} · кто работал в обоих` : 'нет прошлого периода',
+                 best:  pool.filter(m => m.delta > 0).sort((a, b) => b.delta - a.delta).slice(0, 5),
+                 worst: pool.filter(m => m.delta < 0).sort((a, b) => a.delta - b.delta).slice(0, 5),
+                 labels: ['Растут', 'Падают'],
+                 empty: !prev ? 'Нет прошлого периода' : !prevBy.size ? 'Нет данных за прошлый период' : 'Никого' };
+      }, val: m => `${_tmDelta(m.delta, m.deltaPct)}<small>${fmtM(m.prevBudget)} → ${fmtM(m.budget)}</small>` },
+    { title: 'Конверсия', build: list => {
         const min = Math.max(5, Math.round(median(list.map(m => m.leads)) / 2));
-        return { cap: `от ${min} ${_ruPlural(min, 'лида', 'лидов', 'лидов')} за период`,
-                 list: list.filter(m => m.leads >= min && m.deals > 0).sort((a, b) => b.conv - a.conv || b.deals - a.deals).slice(0, 5) };
+        const pool = list.filter(m => m.leads >= min);
+        const best = pool.filter(m => m.deals > 0).sort((a, b) => b.conv - a.conv || b.deals - a.deals).slice(0, 5);
+        const inBest = new Set(best);
+        return { cap: `от ${min} ${_ruPlural(min, 'лида', 'лидов', 'лидов')} за период`, best,
+                 worst: pool.filter(m => !inBest.has(m)).sort((a, b) => a.conv - b.conv || b.leads - a.leads).slice(0, 5) };
       }, val: m => `${m.conv.toFixed(1)}%<small>${fmt(m.deals)} из ${fmt(m.leads)} лидов</small>` },
-    { title: 'Топ-5 по среднему чеку', build: list => {
+    { title: 'Средний чек', build: list => {
         const min = Math.max(2, Math.round(median(list.map(m => m.deals)) / 2));
         return { cap: `от ${min} ${_ruPlural(min, 'сделки', 'сделок', 'сделок')} за период`,
-                 list: list.filter(m => m.deals >= min).sort((a, b) => b.avg - a.avg).slice(0, 5) };
+                 ...split(list.filter(m => m.deals >= min), (a, b) => b.avg - a.avg, (a, b) => a.avg - b.avg) };
       }, val: m => `${fmtM(m.avg)}<small>${fmt(m.deals)} ${_ruPlural(m.deals, 'сделка', 'сделки', 'сделок')}</small>` },
-    { title: 'Топ-5 по сумме', build: list => ({ cap: '',
-        list: list.filter(m => m.deals > 0).sort((a, b) => b.budget - a.budget).slice(0, 5) }),
-      val: m => `${fmtM(m.budget)}<small>${fmt(m.deals)} ${_ruPlural(m.deals, 'сделка', 'сделки', 'сделок')}</small>` },
+    { title: 'Сумма', build: list => {
+        const min = Math.max(5, Math.round(median(list.map(m => m.leads)) / 2));
+        const best = list.filter(m => m.deals > 0).sort((a, b) => b.budget - a.budget).slice(0, 5);
+        const inBest = new Set(best);
+        return { cap: `худшие — от ${min} ${_ruPlural(min, 'лида', 'лидов', 'лидов')} за период`, best,
+                 worst: list.filter(m => m.leads >= min && !inBest.has(m)).sort((a, b) => a.budget - b.budget || b.leads - a.leads).slice(0, 5) };
+      }, val: m => `${fmtM(m.budget)}<small>${fmt(m.deals)} ${_ruPlural(m.deals, 'сделка', 'сделки', 'сделок')} · ${fmt(m.leads)} лидов</small>` },
   ];
   for (const mt of metrics) {
     html += `<div class="tm-cols">${MGR_TEAMS.map(tm => {
       const b = mt.build(teams[tm.key]);
-      return topCard(tm, mt.title, b.cap, b.list, mt.val);
+      return card(tm, mt.title, b.cap, b.best, b.worst, mt.val, b.labels, b.empty);
     }).join('')}</div>`;
   }
 
   // ── Полный рейтинг каждой команды (по выручке): таблицы друг под другом —
-  //    рядом восемь колонок не помещаются ──
+  //    рядом девять колонок не помещаются ──
   html += `${MGR_TEAMS.map(tm => {
     const list = teams[tm.key].slice().sort((a, b) => b.budget - a.budget || b.deals - a.deals);
     const rows = list.map((m, i) => `<tr data-mgr="${_esc(m.srcName)}" data-prod="${_esc(m.crm || '')}" style="cursor:pointer${m.deals ? '' : ';opacity:.45'}">
@@ -5872,11 +5964,12 @@ function renderMgrTeams() {
         <td style="color:${tm.color};font-weight:700">${fmtM(m.budget)}</td>
         <td class="${convCls(m.conv)}" style="font-weight:700">${m.leads ? m.conv.toFixed(1) + '%' : '—'}</td>
         <td>${m.deals ? fmtM(m.avg) : '—'}</td>
+        <td style="font-weight:600;color:${!m.prevActive ? 'var(--muted)' : m.delta > 0 ? '#16a34a' : m.delta < 0 ? '#dc2626' : 'var(--muted)'}"${prev ? ` title="${_esc(prev.range)}: ${fmtM(m.prevBudget)}"` : ''}>${m.prevActive ? _tmDelta(m.delta, m.deltaPct) : '—'}</td>
       </tr>`).join('');
     return `<div class="card mb24"><div class="card-hdr" style="padding-bottom:10px"><span class="card-title">${dot(tm.color)}Рейтинг ${tm.label} · ${list.length}</span></div>
       <div class="tm-tbl-wrap"><table class="dt"><thead><tr><th style="width:36px;text-align:center">#</th><th style="text-align:left">Менеджер</th>
-        <th>Стаж</th><th>Лиды</th><th>Сделки</th><th>Выручка</th><th>Конв.</th><th>Ср. чек</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="8" class="tm-none" style="text-align:center">Нет менеджеров за период</td></tr>'}</tbody></table></div></div>`;
+        <th>Стаж</th><th>Лиды</th><th>Сделки</th><th>Выручка</th><th>Конв.</th><th>Ср. чек</th><th title="${prev ? _esc('К прошлому периоду: ' + (prev.name ? prev.name + ' · ' : '') + prev.range) : ''}">Рост</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="9" class="tm-none" style="text-align:center">Нет менеджеров за период</td></tr>'}</tbody></table></div></div>`;
   }).join('')}`;
 
   el.innerHTML = html;
@@ -6344,6 +6437,7 @@ async function loadFromSupabase() {
       try { await loadEraCrmCities();   } catch (e) { console.warn('[era-crm cities]', e); }
       try { await loadEraCrmReturns();  } catch (e) { console.warn('[era-crm returns]', e); }
       try { await loadEraCrmConfig();   } catch (e) { console.warn('[era-crm config]', e); }
+      try { await loadEraCrmStaffRoles(); } catch (e) { console.warn('[era-crm staff roles]', e); }
 
       // Rebuild presets but keep current filter selection
       PRESETS = buildPresets();
@@ -8001,6 +8095,29 @@ async function loadEraCrmConfig() {
 }
 window.loadEraCrmConfig = loadEraCrmConfig;
 
+// Era CRM → кто из людей в данных НЕ менеджер: admin / director / rop /
+// accountant / courier / advertiser (RPC get_dashboard_staff_roles, миграция
+// era-crm 2026-12-07-dashboard-staff-roles.sql; только имена, которые и так
+// есть в get_dashboard_metrics). Нужно командам Junior / Old: личный аккаунт
+// РОПа в своей группе и админ с продажами выглядят в данных как менеджеры.
+// RPC ещё нет / не ответил — карта прошлого цикла (или пустая), команды
+// чистятся только по имени и группе.
+let _ERA_STAFF_ROLES = new Map();   // имя → роль
+async function loadEraCrmStaffRoles() {
+  const res = await fetch(`${ERA_CRM_URL}/rest/v1/rpc/get_dashboard_staff_roles`, {
+    method: 'POST',
+    headers: { 'apikey': ERA_CRM_ANON, 'Authorization': `Bearer ${ERA_CRM_ANON}`, 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  if (res.status === 404) { console.log('[era-crm staff roles] RPC ещё не развёрнут'); return; }
+  if (!res.ok) throw new Error('era-crm staff roles http ' + res.status);
+  const rows = await res.json();
+  if (!Array.isArray(rows)) return;
+  _ERA_STAFF_ROLES = new Map(rows.filter(r => r && r.manager_name).map(r => [String(r.manager_name).trim(), String(r.team_role || '')]));
+  console.log('[era-crm staff roles]', _ERA_STAFF_ROLES.size);
+}
+window.loadEraCrmStaffRoles = loadEraCrmStaffRoles;
+
 // Автообновление: каждые 5 мин перетягиваем era CRM и перерисовываем.
 // Только когда вкладка активна — иначе тихо ждём фокуса.
 async function _eraCrmRefreshTick() {
@@ -8013,6 +8130,7 @@ async function _eraCrmRefreshTick() {
     try { await loadEraCrmCities();   } catch (e) { console.warn('[era-crm cities refresh]', e); }
     try { await loadEraCrmReturns();  } catch (e) { console.warn('[era-crm returns refresh]', e); }
     try { await loadEraCrmConfig();   } catch (e) { console.warn('[era-crm config refresh]', e); }
+    try { await loadEraCrmStaffRoles(); } catch (e) { console.warn('[era-crm staff roles refresh]', e); }
     // Пересобираем пресеты (диапазоны дат могут меняться) и рендерим.
     if (typeof buildPresets === 'function') PRESETS = buildPresets();
     if (typeof renderPeriodPills === 'function') renderPeriodPills();
