@@ -1597,7 +1597,33 @@ table.dt.sum-tbl tr.st-sel td { background: var(--acc-l); }
 table.dt.dt-stick.sum-tbl tr.st-sel td:first-child { background: linear-gradient(var(--acc-l), var(--acc-l)), var(--menu-bg, var(--white)); }
 /* ─── «Менеджеры» → «На увольнение»: переключатель (сам блок — dismiss-table.js) ─── */
 .mgr-tabs { margin-bottom: 18px; }
-.mgr-tabs[hidden] { display: none; }
+.mgr-tabs[hidden], .mgr-tabs .pill[hidden] { display: none; }
+/* ─── «Менеджеры» → «Junior / Old» (renderMgrTeams) ─── */
+.tm-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+@media (max-width: 900px) { .tm-cols { grid-template-columns: 1fr; } }
+.tm-rule { font-size: 12px; color: var(--muted); margin: -14px 0 18px; }
+.tm-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.tm-vs { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tm-vs th, .tm-vs td { padding: 10px 16px; text-align: right; border-bottom: 1px solid var(--line2); font-variant-numeric: tabular-nums; }
+.tm-vs th:first-child, .tm-vs td:first-child { text-align: left; color: var(--muted); font-weight: 500; }
+.tm-vs th { font-size: 15px; font-weight: 700; color: var(--ink); }
+.tm-vs th small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); }
+.tm-vs tr:last-child td { border-bottom: 0; }
+.tm-vs td.tm-win { font-weight: 700; }
+.tm-vs td.tm-win::after { content: ' ▲'; font-size: 10px; }
+.tm-top { padding: 4px 20px 14px; }
+.tm-top-cap { font-size: 11px; color: var(--muted); padding: 4px 20px 0; }
+.tm-top-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 0 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line2); cursor: pointer; }
+.tm-top-row:last-child { border-bottom: 0; }
+.tm-rank { text-align: center; font-size: 13px; color: var(--muted); font-weight: 600; }
+.tm-rank.tm-medal { font-size: 16px; }
+.tm-name { font-weight: 600; color: var(--ink); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-name small { display: block; font-size: 11px; font-weight: 600; }
+.tm-val { text-align: right; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tm-val small { display: block; font-size: 11px; font-weight: 500; color: var(--muted); }
+.tm-none { color: var(--muted); font-size: 13px; padding: 12px 0; }
+.tm-tbl-wrap { overflow-x: auto; }
+.tm-tbl-wrap table.dt td, .tm-tbl-wrap table.dt th { white-space: nowrap; }
 </style>
 <link rel="stylesheet" href="theme.css">
 </head>
@@ -2130,9 +2156,10 @@ const _authGuard = new MutationObserver(() => {
 
     <!-- ══ MANAGERS VIEW ══ -->
     <div id="view-managers" class="mgr-view">
-      <div class="seg mgr-tabs" id="mgr-tabs" hidden>
+      <div class="seg mgr-tabs" id="mgr-tabs">
         <button class="pill active" data-t="rating" onclick="setMgrTab('rating')">Рейтинг</button>
-        <button class="pill" data-t="dismiss" onclick="setMgrTab('dismiss')">На увольнение</button>
+        <button class="pill" data-t="teams" onclick="setMgrTab('teams')">Junior / Old</button>
+        <button class="pill" data-t="dismiss" onclick="setMgrTab('dismiss')" hidden>На увольнение</button>
       </div>
       <div id="mgr-rating">
       <div class="view-hdr">
@@ -2176,6 +2203,9 @@ const _authGuard = new MutationObserver(() => {
         <div class="card"><div class="card-hdr"><span class="card-title">Средний чек ₸</span></div><div class="chart-body"><canvas id="mgrCheck" height="200"></canvas></div></div>
       </div>
       </div><!-- /#mgr-rating -->
+
+      <!-- «Junior / Old»: две команды отдела продаж по стажу (renderMgrTeams) -->
+      <div id="mgr-teams" hidden></div>
 
       <!-- «На увольнение»: рисует dismiss-table.js, данные — только из Era CRM после входа (renderDismiss) -->
       <div id="mgr-dismiss" hidden></div>
@@ -3200,7 +3230,7 @@ window.downloadDataSnapshot = downloadDataSnapshot;
 // ═══════════════════ VIEW SWITCH ══════════════════════════════════
 function switchView(v,el){
   activeView=v;
-  if (v !== 'managers') activeMgrTab = 'rating';   // «На увольнение» открывается только явным нажатием
+  if (v !== 'managers' && activeMgrTab === 'dismiss') activeMgrTab = 'rating';   // «На увольнение» открывается только явным нажатием
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.remove('active'));
   el.classList.add('active');
   document.getElementById('view-main').style.display=v==='main'?'block':'none';
@@ -5624,7 +5654,7 @@ function aggregateManagersByPeriod(prodKey, from, to) {
 // лиды. Меняешь ERA_PIPELINE_TO_BUCKET, MGR_CAT_ROPS или ROP_SINCE — поправь
 // и зеркало в базе: dashboard_dismissal_cfg() → tech (та же миграция), иначе
 // список разойдётся с таблицей «Выполнение плана по группам».
-let activeMgrTab = 'rating';      // 'rating' | 'dismiss'
+let activeMgrTab = 'rating';      // 'rating' | 'teams' | 'dismiss'
 let _dsWidget = null;             // блок WGDismiss (dismiss-table.js); создаётся при первом открытии
 // Подвкладку показываем директору и админу (вход 'admin'); бухгалтерскому
 // просмотру — нет. Это только про кнопку: отдавать ли список, решает CRM.
@@ -5640,18 +5670,23 @@ function _dsWipe() {
 // Страницу вернули кнопкой «Назад» из памяти браузера: вход с тех пор мог
 // смениться (вышли, вошёл бухгалтер) — список в такой копии не оставляем.
 window.addEventListener('pageshow', e => { if (e.persisted && !_dsCanSee()) _dsWipe(); });
-// Переключатель «Рейтинг / На увольнение» на вкладке «Менеджеры».
+// Переключатель «Рейтинг / Junior / Old / На увольнение» на вкладке «Менеджеры».
+// «Junior / Old» видят все; кнопку «На увольнение» — только _dsCanSee().
 function _mgrTabApply() {
   const can = _dsCanSee();
-  if (!can) { activeMgrTab = 'rating'; if (_dsWidget) _dsWidget.clear(); }
+  if (!can) { if (activeMgrTab === 'dismiss') activeMgrTab = 'rating'; if (_dsWidget) _dsWidget.clear(); }
   const dis = activeMgrTab === 'dismiss';
   const tabs = document.getElementById('mgr-tabs');
   if (tabs) {
-    tabs.hidden = !can;
-    tabs.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.t === activeMgrTab));
+    tabs.querySelectorAll('button').forEach(b => {
+      b.classList.toggle('active', b.dataset.t === activeMgrTab);
+      if (b.dataset.t === 'dismiss') b.hidden = !can;
+    });
   }
   const a = document.getElementById('mgr-rating'), b = document.getElementById('mgr-dismiss');
-  if (a) a.hidden = dis;
+  const t = document.getElementById('mgr-teams');
+  if (a) a.hidden = activeMgrTab !== 'rating';
+  if (t) t.hidden = activeMgrTab !== 'teams';
   if (b) b.hidden = !dis;
   // фильтры шапки («Группа», «Период») относятся к рейтингу
   const f = document.getElementById('mgr-filters');
@@ -5677,6 +5712,177 @@ function renderDismiss() {
   _dsWidget.refresh();
 }
 
+// ═══════════════════ МЕНЕДЖЕРЫ · КОМАНДЫ JUNIOR / OLD ═══════════════
+// Решение владельца 07.12.2026: отдел продаж — две команды по стажу. Кто
+// работает до 60 дней — Junior, больше 60 — Old. Стаж — дни от первой продажи
+// менеджера в данных дашборда (снимок AmoCRM + Era CRM), как в «На
+// увольнение», по последний день выбранного периода (не позже сегодня)
+// включительно: прошлый месяц показывает команды такими, какими они были тогда.
+// Продаж ещё не было — Junior. От первого ЛИДА считать нельзя: при передаче
+// клиентов старые лиды уезжают к новичку со старыми датами (у ноябрьского
+// набора «первый лид» выходил 01.06 — начало данных Era CRM).
+// Человек под двумя именами после смены РОПа («Имя (Аяулым)»,
+// _sellerBaseName) — один. Аккаунты РОПов, партнёры, бот и забота в команды не
+// входят. Фильтры шапки «Группа» (ОП или РОП) и «Период» действуют.
+const TEAM_JUNIOR_DAYS = 60;
+const MGR_TEAMS = [
+  { key: 'junior', label: 'Junior', color: '#16a34a', hint: `стаж до ${TEAM_JUNIOR_DAYS} дней` },
+  { key: 'old',    label: 'Old',    color: '#6366f1', hint: `стаж больше ${TEAM_JUNIOR_DAYS} дней` },
+];
+// День первой продажи: имя без пометки отдела → 'YYYY-MM-DD'.
+function _mgrFirstDays() {
+  const first = {};
+  for (const list of Object.values(MANAGERS)) {
+    if (!Array.isArray(list)) continue;
+    for (const m of list) {
+      if (!m || !m.name) continue;
+      const base = _sellerBaseName(m.name);
+      for (const [d, v] of Object.entries(m.daily || {})) {
+        if (!v || !((v[1] || 0) > 0)) continue;
+        const iso = _ropSplitISO(d);
+        if (!first[base] || iso < first[base]) first[base] = iso;
+      }
+    }
+  }
+  return first;
+}
+// Состав команд за период: { junior: [...], old: [...] }, у человека
+// { name, srcName, crm, rop, leads, deals, budget, conv, avg, start, days }.
+function _mgrTeamsData(from, to) {
+  const scope = activeMgrRop === 'all' ? 'cat:sales' : activeMgrRop;
+  const byName = new Map();
+  for (const m of aggregateManagersByRop(scope, activeMgrProdSub, from, to)) {
+    const name = _sellerBaseName(m.name);
+    if (_isRopAccount(name) || _mgrCatOf(name) !== 'sales') continue;
+    const cur = byName.get(name) || { name, srcName: m.name, crm: m._crm, leads: 0, deals: 0, budget: 0, _top: -1 };
+    cur.leads += m.leads || 0; cur.deals += m.deals || 0; cur.budget += m.budget || 0;
+    if ((m.budget || 0) > cur._top) { cur._top = m.budget || 0; cur.srcName = m.name; cur.crm = m._crm; }
+    byName.set(name, cur);
+  }
+  const first = _mgrFirstDays();
+  const t = new Date();
+  const todayISO = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  const toISO = _ropSplitISO(to);
+  const endISO = toISO < todayISO ? toISO : todayISO;
+  const dayMs = iso => Date.parse(iso + 'T00:00:00Z');
+  const teams = { junior: [], old: [] };
+  for (const m of byName.values()) {
+    if (!(m.leads > 0 || m.deals > 0)) continue;
+    m.conv  = m.leads > 0 ? m.deals / m.leads * 100 : 0;
+    m.avg   = m.deals > 0 ? m.budget / m.deals : 0;
+    m.rop   = getRop(m.name) || getRop(m.srcName) || '';
+    // первая продажа позже конца периода — в периоде продаж ещё не было
+    m.start = first[m.name] && first[m.name] <= endISO ? first[m.name] : null;
+    m.days  = m.start ? Math.round((dayMs(endISO) - dayMs(m.start)) / 864e5) + 1 : 0;
+    teams[m.days <= TEAM_JUNIOR_DAYS ? 'junior' : 'old'].push(m);
+  }
+  return teams;
+}
+const _tmDays = m => m.start ? `${m.days} дн.` : 'без продаж';
+function renderMgrTeams() {
+  const el = document.getElementById('mgr-teams');
+  if (!el) return;
+  const { from, to } = activeMgrPeriod;
+  const cat = _mgrCatKey(activeMgrRop);
+  const scopeLabel = (activeMgrRop === 'all' || cat === 'sales') ? 'Отдел продаж'
+    : cat ? MGR_CATS[cat].label : (ROP_GROUPS[activeMgrRop]?.label || activeMgrRop);
+  const prodLabel = activeMgrProdSub !== 'all' ? ' · ' + activeMgrProdSub : '';
+  let html = `<div class="view-hdr"><h2>Junior / Old</h2><p>${_esc(activeMgrPeriod.label)} · ${_esc(scopeLabel)}${_esc(prodLabel)}</p></div>
+    <div class="tm-rule">Junior — работают до ${TEAM_JUNIOR_DAYS} дней, Old — больше ${TEAM_JUNIOR_DAYS} дней. Стаж — от первой продажи по последний день периода (как в «На увольнение»); продаж ещё не было — Junior.</div>`;
+  if (cat && cat !== 'sales') {
+    el.innerHTML = html + `<div class="card card-pad tm-none">Команды Junior и Old — только для отдела продаж. В «Группе» выберите «Все», «ОП» или РОПа.</div>`;
+    return;
+  }
+  const teams = _mgrTeamsData(from, to);
+  const sum = list => {
+    const leads = list.reduce((s, m) => s + m.leads, 0), deals = list.reduce((s, m) => s + m.deals, 0);
+    const budget = list.reduce((s, m) => s + m.budget, 0);
+    return { n: list.length, leads, deals, budget, conv: leads ? deals / leads * 100 : 0,
+             avg: deals ? budget / deals : 0, per: list.length ? budget / list.length : 0 };
+  };
+  const tot = { junior: sum(teams.junior), old: sum(teams.old) };
+  const dot = c => `<span class="tm-dot" style="background:${c}"></span>`;
+
+  // ── Команда против команды ──
+  const vsRows = [
+    ['Выручка',              s => s.budget, v => fmtM(v)],
+    ['Выручка на менеджера', s => s.per,    v => fmtM(v)],
+    ['Сделки',               s => s.deals,  v => fmt(v)],
+    ['Лиды',                 s => s.leads,  v => fmt(v)],
+    ['Конверсия',            s => s.conv,   v => v.toFixed(1) + '%'],
+    ['Средний чек',          s => s.avg,    v => fmtM(v)],
+  ];
+  html += `<div class="card mb24"><table class="tm-vs"><thead><tr><th></th>${MGR_TEAMS.map(tm =>
+    `<th>${dot(tm.color)}${tm.label}<small>${tot[tm.key].n} ${_ruPlural(tot[tm.key].n, 'менеджер', 'менеджера', 'менеджеров')} · ${tm.hint}</small></th>`).join('')}</tr></thead><tbody>`
+    + vsRows.map(([label, get, show]) => {
+      const vj = get(tot.junior), vo = get(tot.old);
+      const win = vj === vo || !tot.junior.n || !tot.old.n ? null : vj > vo ? 'junior' : 'old';
+      return `<tr><td>${label}</td>${MGR_TEAMS.map(tm => {
+        const w = win === tm.key;
+        return `<td class="${w ? 'tm-win' : ''}" style="${w ? `color:${tm.color}` : ''}">${tot[tm.key].n ? show(get(tot[tm.key])) : '—'}</td>`;
+      }).join('')}</tr>`;
+    }).join('') + `</tbody></table></div>`;
+
+  // ── Топ-5 по конверсии, среднему чеку и сумме ──
+  // Конверсия и чек — только у тех, у кого хватает лидов / сделок (половина
+  // медианы команды, не меньше 5 лидов / 2 сделок): 1 лид → 1 сделка = 100%
+  // ничего не говорит о менеджере.
+  const median = arr => { const s = arr.filter(x => x > 0).sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; };
+  const medal = ['🥇', '🥈', '🥉'];
+  const topCard = (tm, title, cap, list, val) => `<div class="card">
+      <div class="card-hdr"><span class="card-title">${dot(tm.color)}${tm.label} · ${title}</span></div>
+      ${cap ? `<div class="tm-top-cap">${cap}</div>` : ''}
+      <div class="tm-top">${list.length ? list.map((m, i) => `<div class="tm-top-row" data-mgr="${_esc(m.srcName)}" data-prod="${_esc(m.crm || '')}">
+          <span class="tm-rank${i < 3 ? ' tm-medal' : ''}">${i < 3 ? medal[i] : i + 1}</span>
+          <span class="tm-name">${_esc(m.name)}<small style="color:${ROP_COLORS[m.rop] || 'var(--muted)'}">${_esc(m.rop || '—')} · ${_tmDays(m)}</small></span>
+          <span class="tm-val" style="color:${tm.color}">${val(m)}</span>
+        </div>`).join('') : '<div class="tm-none">Нет данных за период</div>'}</div>
+    </div>`;
+  const metrics = [
+    { title: 'Топ-5 по конверсии', build: list => {
+        const min = Math.max(5, Math.round(median(list.map(m => m.leads)) / 2));
+        return { cap: `от ${min} ${_ruPlural(min, 'лида', 'лидов', 'лидов')} за период`,
+                 list: list.filter(m => m.leads >= min && m.deals > 0).sort((a, b) => b.conv - a.conv || b.deals - a.deals).slice(0, 5) };
+      }, val: m => `${m.conv.toFixed(1)}%<small>${fmt(m.deals)} из ${fmt(m.leads)} лидов</small>` },
+    { title: 'Топ-5 по среднему чеку', build: list => {
+        const min = Math.max(2, Math.round(median(list.map(m => m.deals)) / 2));
+        return { cap: `от ${min} ${_ruPlural(min, 'сделки', 'сделок', 'сделок')} за период`,
+                 list: list.filter(m => m.deals >= min).sort((a, b) => b.avg - a.avg).slice(0, 5) };
+      }, val: m => `${fmtM(m.avg)}<small>${fmt(m.deals)} ${_ruPlural(m.deals, 'сделка', 'сделки', 'сделок')}</small>` },
+    { title: 'Топ-5 по сумме', build: list => ({ cap: '',
+        list: list.filter(m => m.deals > 0).sort((a, b) => b.budget - a.budget).slice(0, 5) }),
+      val: m => `${fmtM(m.budget)}<small>${fmt(m.deals)} ${_ruPlural(m.deals, 'сделка', 'сделки', 'сделок')}</small>` },
+  ];
+  for (const mt of metrics) {
+    html += `<div class="tm-cols">${MGR_TEAMS.map(tm => {
+      const b = mt.build(teams[tm.key]);
+      return topCard(tm, mt.title, b.cap, b.list, mt.val);
+    }).join('')}</div>`;
+  }
+
+  // ── Полный рейтинг каждой команды (по выручке): таблицы друг под другом —
+  //    рядом восемь колонок не помещаются ──
+  html += `${MGR_TEAMS.map(tm => {
+    const list = teams[tm.key].slice().sort((a, b) => b.budget - a.budget || b.deals - a.deals);
+    const rows = list.map((m, i) => `<tr data-mgr="${_esc(m.srcName)}" data-prod="${_esc(m.crm || '')}" style="cursor:pointer${m.deals ? '' : ';opacity:.45'}">
+        <td style="text-align:center">${m.deals && i < 3 ? medal[i] : i + 1}</td>
+        <td style="text-align:left;font-weight:600">${_esc(m.name)}<div style="font-size:11px;font-weight:600;color:${ROP_COLORS[m.rop] || 'var(--muted)'}">${_esc(m.rop || '—')}</div></td>
+        <td title="${m.start ? 'Первая продажа: ' + m.start.split('-').reverse().join('.') : 'Продаж ещё не было'}">${_tmDays(m)}</td>
+        <td>${fmt(m.leads)}</td><td style="font-weight:700">${fmt(m.deals)}</td>
+        <td style="color:${tm.color};font-weight:700">${fmtM(m.budget)}</td>
+        <td class="${convCls(m.conv)}" style="font-weight:700">${m.leads ? m.conv.toFixed(1) + '%' : '—'}</td>
+        <td>${m.deals ? fmtM(m.avg) : '—'}</td>
+      </tr>`).join('');
+    return `<div class="card mb24"><div class="card-hdr" style="padding-bottom:10px"><span class="card-title">${dot(tm.color)}Рейтинг ${tm.label} · ${list.length}</span></div>
+      <div class="tm-tbl-wrap"><table class="dt"><thead><tr><th style="width:36px;text-align:center">#</th><th style="text-align:left">Менеджер</th>
+        <th>Стаж</th><th>Лиды</th><th>Сделки</th><th>Выручка</th><th>Конв.</th><th>Ср. чек</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="8" class="tm-none" style="text-align:center">Нет менеджеров за период</td></tr>'}</tbody></table></div></div>`;
+  }).join('')}`;
+
+  el.innerHTML = html;
+  el.querySelectorAll('[data-mgr]').forEach(r => r.addEventListener('click', () => openMgrModal(r.dataset.mgr, r.dataset.prod)));
+}
+
 function _mgrSort(col){
   if(_mgrSortCol===col) _mgrSortAsc=!_mgrSortAsc;
   else { _mgrSortCol=col; _mgrSortAsc=col==='name'||col==='group'; }
@@ -5685,6 +5891,7 @@ function _mgrSort(col){
 function renderManagers(){
   _mgrTabApply();
   if (activeMgrTab === 'dismiss') { renderDismiss(); return; }
+  if (activeMgrTab === 'teams') { renderMgrTeams(); return; }
   const{from,to}=activeMgrPeriod;
   let mgrs = aggregateManagersByRop(activeMgrRop, activeMgrProdSub, from, to);
   console.log('[renderManagers] rop:', activeMgrRop, 'prodSub:', activeMgrProdSub, 'result:', mgrs.length, 'managers');
