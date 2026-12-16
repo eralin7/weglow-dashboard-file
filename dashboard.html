@@ -1882,10 +1882,10 @@ const _authGuard = new MutationObserver(() => {
       <div class="tb-group">
         <span class="tb-label">Группа</span>
         <div class="tb-dd" id="grp-wrap">
-          <button class="tb-ddb sprint-caret" id="grp-btn" onclick="toggleTbMenu('grp')"><span class="k">Группа</span><span class="v">Все</span></button>
+          <button class="tb-ddb sprint-caret" id="grp-btn" onclick="toggleTbMenu('grp')"><span class="k">Группа</span><span class="v">4 РОПа</span></button>
           <div class="sprint-menu tb-menu l" id="grp-menu">
-            <button class="pill mainrop-pill active" onclick="setMainRop('all',this)">Все</button>
-            <button class="pill mainrop-pill" onclick="setMainRop('main4',this)">4 РОПа</button>
+            <button class="pill mainrop-pill active" onclick="setMainRop('main4',this)">4 РОПа</button>
+            <button class="pill mainrop-pill" onclick="setMainRop('all',this)">Все</button>
             <span class="tb-label">Руководители</span>
             <!-- Продающие отделы из данных Era CRM — рисует renderRopFilterPills -->
             <div id="grp-rop-pills" style="display:contents"></div>
@@ -2603,7 +2603,8 @@ function _mgrCatKey(v){ return (typeof v === 'string' && v.startsWith('cat:')) ?
 let activeMgrProdSub = 'all';
 // Главный дашборд: фильтр по РОП-группе (Все/Нурдаулет/Аслиддин/Диас/Аяулым).
 // Влияет на весь главный вид через _mergedRaw/aggregate (KPI, графики, таблица).
-let activeMainRop = 'all';
+// По умолчанию — «4 РОПа» (продающие отделы); «Все» и отдельных руководителей выбирают вручную.
+let activeMainRop = 'main4';
 // ═══════════════════ DYNAMIC DATES ═══════════════════════════════
 const MONTH_NAMES = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const MONTH_NAMES_GEN = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
@@ -3287,9 +3288,10 @@ function _syncGrpDD(wrapId, btnId){
   const wrap = document.getElementById(wrapId), btn = document.getElementById(btnId);
   if(!wrap || !btn) return;
   const act = [...wrap.querySelectorAll('.pill.active')].pop();
-  const txt = act ? act.textContent.trim() : 'Все';
+  const def = wrapId === 'grp-wrap' ? '4 РОПа' : 'Все';   // «Группа» главного вида по умолчанию — 4 РОПа
+  const txt = act ? act.textContent.trim() : def;
   _ddLabel(btn, txt);
-  btn.classList.toggle('set', txt !== 'Все');
+  btn.classList.toggle('set', txt !== def);
   const m = wrap.querySelector('.sprint-menu'); if(m) m.classList.remove('open');
 }
 // Подпись дропдауна периода. el === undefined — пересчёт из DOM после ребилда
