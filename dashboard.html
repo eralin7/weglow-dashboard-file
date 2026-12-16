@@ -1631,6 +1631,28 @@ table.dt.dt-stick.sum-tbl tr.st-sel td:first-child { background: linear-gradient
 .tm-more { display: block; width: calc(100% - 40px); margin: 0 20px 14px; padding: 7px 0; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
 .tm-more:hover { color: var(--ink); border-color: var(--muted); }
 .tm-tbl-wrap table.dt td, .tm-tbl-wrap table.dt th { white-space: nowrap; }
+/* ─── Страница РОПа (openRopPage) ─── */
+.rp-modal { width:min(1100px,96vw); max-height:92vh; }
+.rp-link { cursor:pointer; }
+.rp-link:hover { text-decoration:underline; }
+.rp-link:focus-visible { outline:2px solid var(--acc); outline-offset:2px; border-radius:4px; }
+.rp-kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-bottom:14px; }
+.rp-kpi { border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+.rp-k { font-size:10px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+.rp-v { font-size:19px; font-weight:800; margin-top:4px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.rp-s { font-size:11px; color:var(--muted); line-height:1.4; }
+.rp-s a { color:var(--acc); cursor:pointer; text-decoration:underline; }
+.rp-card { border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:14px; min-width:0; }
+.rp-h { font-size:13px; font-weight:700; margin-bottom:10px; }
+.rp-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.rp-chart { position:relative; height:260px; }
+.rp-chart.sm { height:200px; }
+.rp-tbl { width:100%; border-collapse:collapse; font-size:12.5px; font-variant-numeric:tabular-nums; }
+.rp-tbl th { text-align:left; font-size:10px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+.rp-tbl td { padding:8px; border-bottom:1px solid var(--line2); }
+.rp-tbl tr:last-child td { border-bottom:0; }
+.rp-pill { display:inline-block; margin-left:6px; padding:1px 7px; border:1px solid; border-radius:999px; font-size:10px; font-weight:700; white-space:nowrap; }
+@media (max-width:760px){ .rp-grid { grid-template-columns:1fr; } .rp-chart { height:220px; } .rp-v { font-size:16px; } }
 </style>
 <link rel="stylesheet" href="theme.css">
 </head>
@@ -1772,6 +1794,10 @@ const _authGuard = new MutationObserver(() => {
 <!-- MANAGER DETAIL MODAL -->
 <div class="mgr-modal-overlay" id="mgr-modal-overlay" onclick="if(event.target===this)closeMgrModal()">
   <div class="mgr-modal" id="mgr-modal-body"></div>
+</div>
+<!-- Страница РОПа: клик по имени в таблице «Выполнение плана по группам» (openRopPage) -->
+<div class="mgr-modal-overlay" id="rop-modal-overlay" onclick="if(event.target===this)closeRopPage()">
+  <div class="mgr-modal rp-modal" id="rop-modal-body"></div>
 </div>
 
 <div class="shell">
@@ -2605,6 +2631,11 @@ let activeMgrProdSub = 'all';
 // Влияет на весь главный вид через _mergedRaw/aggregate (KPI, графики, таблица).
 // По умолчанию — «4 РОПа» (продающие отделы); «Все» и отдельных руководителей выбирают вручную.
 let activeMainRop = 'main4';
+// Страница РОПа (openRopPage) — объявлено здесь, потому что первая отрисовка таблицы плана идёт до блока страницы.
+let _ROP_PAGE = null;            // { rows, from, to, prodMode } — последняя отрисовка таблицы плана
+let _ropPageName = null;         // чей лист открыт
+let _ropPageCharts = [];
+let _ropDsCache = { tok: null, at: 0, map: null, month: null, busy: false };
 // ═══════════════════ DYNAMIC DATES ═══════════════════════════════
 const MONTH_NAMES = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const MONTH_NAMES_GEN = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
@@ -3238,6 +3269,7 @@ window.downloadDataSnapshot = downloadDataSnapshot;
 // ═══════════════════ VIEW SWITCH ══════════════════════════════════
 function switchView(v,el){
   activeView=v;
+  if (_ropPageName) closeRopPage();   // страница РОПа живёт поверх главного вида
   if (v !== 'managers' && activeMgrTab === 'dismiss') activeMgrTab = 'rating';   // «На увольнение» открывается только явным нажатием
   document.querySelectorAll('.nav-item').forEach(b=>b.classList.remove('active'));
   el.classList.add('active');
@@ -4574,6 +4606,9 @@ function renderPlanTable(stats){
     if (_cbRes && _cbRes.state !== 'ok') _cbNote = _cbStateNote(_cbRes.state);
     // База группы; у «Без отдела» — клиенты без ответственного и служебных групп.
     const _cbOf = n => !_cbMap ? null : n === ROP_NONE ? _cbMap.none : (_cbMap.byRop[n] || null);
+    // Для страницы РОПа (openRopPage): те же строки, что в таблице.
+    _ROP_PAGE = { rows: _ropRows, from: _planFrom, to: _planTo, prodMode: _prodMode };
+    if (_ropPageName) setTimeout(_ropPageRender, 0);
     const _baseTds = (names, bold, care) => {
       if (!_cbMap) return _d.repeat(4);
       const x = _cbZero(); let any = false;
@@ -4603,7 +4638,9 @@ function renderPlanTable(stats){
       const {ropName,ropCfg,ropFact,ropLeads,ropDeals,ropUnits,dealsKnown,planPeriod,fullMonthPlan,ropReturn,planWithReturn,execPct,remain,perDay,forecast,conv,cplM,rpl,ropDrr,sellers,ropCust,ropProd,cashOnly,care,noDept,tip,fcPartial} = r;
       if (ropCust) _planHasCust = true;
       const rowClr  = care ? MGR_CATS.care.color : ropCfg.color;
-      const nameTd  = `<td${tip ? ` title="${_esc(tip)}"` : ''}><div class="prod-name"><div class="prod-dot" style="background:${rowClr}"></div>${care ? MGR_CATS.care.head : ropName}</div></td>`;
+      // Продающие отделы кликабельны: открывают страницу РОПа.
+      const _rpLink = !MGR_CAT_ROPS[ropName] && !noDept;
+      const nameTd  = `<td${tip ? ` title="${_esc(tip)}"` : ''}><div class="prod-name${_rpLink ? ' rp-link' : ''}"${_rpLink ? ` role="button" tabindex="0" title="Открыть страницу отдела" onclick="openRopPage('${ropName.replace(/'/g, "\\'")}')" onkeydown="if(event.key==='Enter')this.click()"` : ''}><div class="prod-dot" style="background:${rowClr}"></div>${care ? MGR_CATS.care.head : ropName}</div></td>`;
       const factTd  = care && !ropFact ? _d
         : `<td style="color:${rowClr};font-weight:700">${fmt(ropFact)}${_unitsSub(ropUnits)}</td>`;
       const moneyTd = _custMoneyTd(ropCust ? Math.round(ropCust.newBudget) : null, '#16a34a')
@@ -7381,6 +7418,7 @@ function _cbGet(range) {
 function _cbOnUpdate() {
   if (activeView === 'main' && _planLastStats && _planCols.base) renderPlanTable(_planLastStats);
   if (activeView === 'clients') renderClientBase();
+  if (_ropPageName) _ropPageRender();
 }
 // «Повторить» после ошибки: забыть неудачные окна и перерисовать.
 function _cbRetry() {
@@ -7963,6 +8001,8 @@ window._clResetSession = () => {
   for (const k in _cbCache) delete _cbCache[k];
   for (const k in _cbState) delete _cbState[k];
   _cbFailedToken = null;
+  if (_ropPageName) closeRopPage();
+  _ropDsCache = { tok: null, at: 0, map: null, month: null, busy: false };
   _dsWipe();
 };
 
@@ -9395,6 +9435,188 @@ function openMgrModal(mgrName, prodKey) {
     });
   }, 80);
 }
+
+// ═══════════════════ СТРАНИЦА РОПа ════════════════════════════════
+// Открывается кликом по имени РОПа в таблице «Выполнение плана по группам».
+// Итог сверху берётся из той же строки таблицы (_ROP_PAGE.rows — их кладёт
+// renderPlanTable), поэтому сходится с ней до тенге; графики по дням и по
+// менеджерам считаются из тех же дневных данных (MANAGERS, ropMatches).
+// (состояние — рядом с activeMainRop: таблица плана рисуется раньше, чем выполняется этот блок)
+function _ropPageAgg(rop, from, to) {
+  const dates = getDatesInRange(from, to), set = new Set(dates);
+  const day = {}, mgr = {};
+  for (const d of dates) day[d] = { cash: 0, leads: 0, deals: 0 };
+  for (const crm of (ROP_CRM_MAP[rop] || [])) for (const m of (MANAGERS[crm] || [])) {
+    if (!ropMatches(m.name, rop)) continue;
+    for (const [d, v] of Object.entries(m.daily || {})) {
+      if (!set.has(d)) continue;
+      const x = mgr[m.name] || (mgr[m.name] = { name: m.name, cash: 0, leads: 0, deals: 0 });
+      x.leads += v[0] || 0; x.deals += v[1] || 0; x.cash += v[2] || 0;
+      day[d].leads += v[0] || 0; day[d].deals += v[1] || 0; day[d].cash += v[2] || 0;
+    }
+  }
+  const t = { cash: 0, leads: 0, deals: 0 };
+  for (const d of dates) { t.cash += day[d].cash; t.leads += day[d].leads; t.deals += day[d].deals; }
+  return { dates, day, mgrs: Object.values(mgr), total: t };
+}
+// Статусы «На увольнение» за последний закрытый месяц — только под входом Era CRM.
+function _ropDsLoad() {
+  const tok = _clGetToken(), c = _ropDsCache;
+  if (!tok || sessionStorage.getItem('wg_role') !== 'admin') { c.map = null; c.tok = null; return; }
+  if (c.busy || (c.tok === tok && Date.now() - c.at < 5 * 60000)) return;
+  c.busy = true;
+  fetch(`${ERA_CRM_URL}/rest/v1/rpc/get_dashboard_dismissal`, { method: 'POST',
+    headers: { 'apikey': ERA_CRM_ANON, 'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_month: null }) })
+    .then(r => r.ok ? r.json() : null)
+    .then(d => {
+      c.tok = tok; c.at = Date.now(); c.map = null; c.month = null;
+      if (d && Array.isArray(d.rows)) {
+        c.map = {}; c.month = d.month;
+        for (const x of d.rows) if (x.status && !x.gone && !(x.note && x.note.exception)) c.map[x.name] = x.status;
+      }
+    })
+    .catch(() => { c.tok = tok; c.at = Date.now(); })
+    .finally(() => { c.busy = false; if (_ropPageName) _ropPageRender(); });
+}
+function openRopPage(rop) {
+  _ropPageName = rop;
+  document.getElementById('rop-modal-overlay')?.classList.add('open');
+  document.body.style.overflow = 'hidden';
+  _ropDsLoad();
+  _ropPageRender();
+}
+function closeRopPage() {
+  _ropPageName = null;
+  _ropPageCharts.forEach(c => { try { c.destroy(); } catch (e) {} }); _ropPageCharts = [];
+  document.getElementById('rop-modal-overlay')?.classList.remove('open');
+  const b = document.getElementById('rop-modal-body'); if (b) b.innerHTML = '';
+  document.body.style.overflow = '';
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && _ropPageName) closeRopPage(); });
+function _ropPageRender() {
+  const body = document.getElementById('rop-modal-body'), rop = _ropPageName;
+  if (!body || !rop) return;
+  _ropPageCharts.forEach(c => { try { c.destroy(); } catch (e) {} }); _ropPageCharts = [];
+  const P = _ROP_PAGE, r = P && P.rows.find(x => x.ropName === rop);
+  const hdr = `<div class="mgr-modal-hdr"><div><div style="font-size:20px;font-weight:700">${_esc(rop)}</div>
+    <div style="font-size:12px;color:var(--muted);margin-top:2px">${_esc(activePeriod.label || '')}</div></div>
+    <button class="mgr-modal-close" onclick="closeRopPage()" aria-label="Закрыть">✕</button></div>`;
+  if (!r) { body.innerHTML = hdr + '<div style="padding:24px;color:var(--muted)">За этот период по отделу нет данных.</div>'; return; }
+  const clr = r.ropCfg.color || '#6366f1';
+  const cur = _ropPageAgg(rop, P.from, P.to);
+  const n = cur.dates.length;
+  // Сравнение — по прошедшим дням: период может ещё идти (спринт до 27-го), и
+  // сравнивать 3 дня с 14 нечестно. Берём столько же дней перед началом периода.
+  const _t0 = _now(), _today = new Date(_t0.getFullYear(), _t0.getMonth(), _t0.getDate());
+  const _end = parseDate(P.to) > _today ? _today : parseDate(P.to);
+  const nEl = Math.max(1, Math.round((_end - parseDate(P.from)) / 86400000) + 1);
+  const pTo = new Date(parseDate(P.from).getTime() - 86400000), pFrom = new Date(pTo.getTime() - (nEl - 1) * 86400000);
+  const prev = _ropPageAgg(rop, fmtDate(pFrom), fmtDate(pTo));
+  const sales = P.rows.filter(x => !MGR_CAT_ROPS[x.ropName] && !x.noDept).sort((a, b) => b.ropFact - a.ropFact);
+  const rank = sales.findIndex(x => x.ropName === rop) + 1;
+  const pc = v => v >= 100 ? '#16a34a' : v >= 80 ? '#ca8a04' : '#dc2626';
+  const fcPct = r.fullMonthPlan > 0 && r.forecast > 0 ? Math.round(r.forecast / r.fullMonthPlan * 100) : 0;
+  const kpi = (k, v, sub, c) => `<div class="rp-kpi"><div class="rp-k">${k}</div><div class="rp-v"${c ? ` style="color:${c}"` : ''}>${v}</div>${sub ? `<div class="rp-s">${sub}</div>` : ''}</div>`;
+  const kpis = kpi('Факт', fmtM(r.ropFact), r.planPeriod > 0 ? 'план ' + fmtM(r.planPeriod) : 'план не задан', clr)
+    + kpi('Выполнение', r.planPeriod > 0 ? r.execPct + '%' : '—', r.remain > 0 ? 'осталось ' + fmtM(r.remain) : (r.planPeriod > 0 ? 'план выполнен' : ''), r.planPeriod > 0 ? pc(r.execPct) : '')
+    + kpi('Прогноз', r.forecast ? fmtM(r.forecast) : '—', r.forecast && fcPct ? fcPct + '% плана' : '', r.forecast && fcPct && !r.fcPartial ? pc(fcPct) : '')
+    + kpi('Нужно в день', r.perDay ? fmtM(r.perDay) : '—', '')
+    + kpi('Место среди РОПов', rank ? rank + ' из ' + sales.length : '—', 'по кассе за период')
+    + kpi('На продажника', r.sellers && r.sellers.n ? fmtM(r.sellers.cash / r.sellers.n) : '—', r.sellers && r.sellers.n ? r.sellers.n + ' чел' : '');
+  // воронка
+  const c = r.ropCust;
+  const tot = sales.reduce((t, x) => { if (x.ropCust) { t.pl += x.ropCust.primaryLeads; t.nd += x.ropCust.newDeals; } return t; }, { pl: 0, nd: 0 });
+  const avgConv = tot.pl > 0 ? tot.nd / tot.pl * 100 : null;
+  const myConv = c && c.primaryLeads > 0 ? c.newDeals / c.primaryLeads * 100 : null;
+  const p1 = v => v.toFixed(1).replace('.', ',') + '%';
+  const step = (label, val, max, color, sub) => `<div class="funnel-step"><div style="width:150px;font-size:12px;font-weight:600">${label}</div>
+    <div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:${max > 0 ? Math.max(2, Math.min(100, val / max * 100)) : 0}%;background:${color}"></div></div>
+    <div style="width:120px;text-align:right;font-weight:700;font-size:13px">${fmt(val)}${sub ? `<div style="font-size:10px;color:var(--muted);font-weight:500">${sub}</div>` : ''}</div></div>`;
+  const funnel = c
+    ? step('Все лиды', r.ropLeads, r.ropLeads, '#94a3b8')
+      + step('Первичные лиды', c.primaryLeads, r.ropLeads, '#60a5fa')
+      + step('Первичные продажи', c.newDeals, r.ropLeads, '#16a34a', myConv !== null ? 'конв. ' + p1(myConv) : '')
+      + step('Повторные продажи', c.repeatDeals, r.ropLeads, '#7c3aed')
+      + `<div style="font-size:12px;color:var(--muted);margin-top:6px">Конверсия в первичную продажу: <b style="color:${myConv !== null && avgConv !== null ? (myConv >= avgConv ? '#16a34a' : '#dc2626') : 'var(--ink)'}">${myConv !== null ? p1(myConv) : '—'}</b> · средняя по РОПам ${avgConv !== null ? p1(avgConv) : '—'}</div>`
+    : step('Лиды', r.ropLeads, r.ropLeads, '#94a3b8') + step('Сделки', r.ropDeals, r.ropLeads, '#16a34a', r.ropLeads > 0 ? 'конв. ' + r.conv + '%' : '')
+      + '<div style="font-size:12px;color:var(--muted);margin-top:6px">Первичные и повторные за этот период не считаются.</div>';
+  // сравнение с прошлым периодом
+  const chk = t => t.deals > 0 ? t.cash / t.deals : 0, cv = t => t.leads > 0 ? t.deals / t.leads * 100 : 0;
+  const cmpRow = (label, a, b, f) => {
+    const d = b > 0 ? (a - b) / b * 100 : null;
+    const dc = d === null ? 'var(--muted)' : d >= 0 ? '#16a34a' : '#dc2626';
+    return `<tr><td>${label}</td><td style="font-weight:700">${f(a)}</td><td style="color:var(--muted)">${f(b)}</td>
+      <td style="font-weight:700;color:${dc}">${d === null ? '—' : (d >= 0 ? '▲ ' : '▼ ') + Math.abs(d).toFixed(0) + '%'}</td></tr>`;
+  };
+  const cmp = `<table class="rp-tbl"><thead><tr><th></th><th>Сейчас</th><th>Прошлый период</th><th>Изменение</th></tr></thead><tbody>`
+    + cmpRow('Касса', cur.total.cash, prev.total.cash, fmtM) + cmpRow('Лиды', cur.total.leads, prev.total.leads, fmt)
+    + cmpRow('Сделки', cur.total.deals, prev.total.deals, fmt) + cmpRow('Конверсия', cv(cur.total), cv(prev.total), p1)
+    + cmpRow('Средний чек', chk(cur.total), chk(prev.total), fmtM)
+    + `</tbody></table><div class="rp-s" style="margin-top:6px">Прошлый период: ${fmtDate(pFrom).slice(0, 5)}–${fmtDate(pTo).slice(0, 5)} — столько же дней, сколько уже прошло (${nEl}).</div>`;
+  // менеджеры
+  const DS = { fire: ['Увольнение', '#dc2626'], review: ['Разбор РОПом', '#1f56a3'], warn: ['Предупреждение', '#b25000'] };
+  const dsMap = _ropDsCache.map;
+  const mgrs = cur.mgrs.filter(m => m.cash > 0 || m.leads > 0).sort((a, b) => b.cash - a.cash);
+  const maxCash = Math.max(1, ...mgrs.map(m => m.cash));
+  const mgrRows = mgrs.map(m => {
+    const s = dsMap && DS[dsMap[m.name]];
+    const conv = m.leads > 0 ? m.deals / m.leads * 100 : 0;
+    return `<tr><td><b>${_esc(m.name)}</b>${s ? ` <span class="rp-pill" style="color:${s[1]};border-color:${s[1]}">${s[0]}</span>` : ''}</td>
+      <td style="min-width:120px"><div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:${Math.max(1, m.cash / maxCash * 100)}%;background:${clr}"></div></div></td>
+      <td style="font-weight:700;white-space:nowrap">${fmtM(m.cash)}</td><td>${fmt(m.leads)}</td><td>${fmt(m.deals)}</td>
+      <td class="${convCls(conv)}" style="font-weight:700">${p1(conv)}</td><td style="white-space:nowrap">${m.deals > 0 ? fmtM(m.cash / m.deals) : '—'}</td></tr>`;
+  }).join('');
+  const dsNote = dsMap ? `Отметки «На увольнение» — по итогам ${_esc(MONTH_NAMES[(+String(_ropDsCache.month || '').split('-')[1] || 1) - 1].toLowerCase())}.`
+    : 'Отметки «На увольнение» видны после входа учёткой Era CRM (директор или админ).';
+  // товары
+  const pr = r.ropProd && r.ropProd.covered ? r.ropProd : null;
+  const prodParts = pr ? PRODUCT_GROUPS.map(g => [g.label, Math.round(pr.groups[g.key].cash)]) : [];
+  if (pr) { const rest = Math.round(r.ropFact - prodParts.reduce((s, x) => s + x[1], 0)); if (rest > 0) prodParts.push(['Прочее', rest]); }
+  // база клиентов
+  let base = '';
+  if (!P.prodMode) {
+    const res = _cbGet(_cbRangeOfPeriod(activePeriod));
+    if (res.state === 'ok') {
+      const m = _cbByRop(res.data, _ropSplitISO(activePeriod.to)), g = m.byRop[rop];
+      if (g) {
+        const l = _cbLtv(g), ret = _cbPct(g.ret_returned, g.ret_purchases);
+        base = `<div class="rp-kpis">` + kpi('Клиентов в базе', fmt(g.clients), '') + kpi('LTV', l ? fmtM(l.ltv) : '—', l ? l.ppc + ' покупки на клиента' : '')
+          + kpi('Вернулись за 60 дней', ret === null ? '—' : ret + '%', ret === null ? '' : fmt(g.ret_returned) + ' из ' + fmt(g.ret_purchases))
+          + kpi('Ждут звонка', fmt(g.waiting), 'пора звонить: ' + fmt(g.due_clients)) + `</div>`;
+      } else base = '<div class="rp-s">У отдела пока нет клиентов в базе.</div>';
+    } else base = `<div class="rp-s">${_cbStateNote(res.state)}</div>`;
+  }
+  body.innerHTML = hdr
+    + `<div class="rp-kpis">${kpis}</div>`
+    + `<div class="rp-card"><div class="rp-h">Касса и лиды по дням</div><div class="rp-chart"><canvas id="rp-day"></canvas></div></div>`
+    + `<div class="rp-grid"><div class="rp-card"><div class="rp-h">Воронка отдела</div><div class="funnel-wrap">${funnel}</div></div>
+       <div class="rp-card"><div class="rp-h">Сравнение с прошлым периодом</div>${cmp}</div></div>`
+    + `<div class="rp-card"><div class="rp-h">Менеджеры отдела</div><div style="overflow-x:auto"><table class="rp-tbl"><thead><tr><th>Менеджер</th><th></th><th>Касса</th><th>Лиды</th><th>Сделки</th><th>Конв.</th><th>Ср. чек</th></tr></thead>
+       <tbody>${mgrRows || '<tr><td colspan="7" style="color:var(--muted)">За период нет ни лидов, ни продаж.</td></tr>'}</tbody></table></div><div class="rp-s" style="margin-top:8px">${dsNote}</div></div>`
+    + `<div class="rp-grid"><div class="rp-card"><div class="rp-h">Товары в кассе отдела</div>${prodParts.length ? '<div class="rp-chart sm"><canvas id="rp-prod"></canvas></div>' : '<div class="rp-s">За этот период разбивки по товарам нет.</div>'}</div>
+       <div class="rp-card"><div class="rp-h">База клиентов отдела</div>${base || '<div class="rp-s">В режиме одного товара база не показывается.</div>'}</div></div>`;
+  if (typeof Chart === 'undefined') return;
+  const css = getComputedStyle(document.documentElement);
+  const tick = (css.getPropertyValue('--chart-tick') || '').trim() || '#6e6e73', grid = (css.getPropertyValue('--chart-grid') || '').trim() || 'rgba(0,0,0,.06)';
+  const planDay = r.planPeriod > 0 && n > 0 ? r.planPeriod / n : 0;
+  const dc = document.getElementById('rp-day');
+  if (dc) _ropPageCharts.push(new Chart(dc.getContext('2d'), { data: { labels: cur.dates.map(d => d.slice(0, 5)), datasets: [
+      { type: 'bar', label: 'Касса', data: cur.dates.map(d => Math.round(cur.day[d].cash)), backgroundColor: clr, borderRadius: 4, yAxisID: 'y', order: 2 },
+      ...(planDay ? [{ type: 'line', label: 'План в день', data: cur.dates.map(() => Math.round(planDay)), borderColor: '#ca8a04', borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, yAxisID: 'y', order: 1 }] : []),
+      { type: 'line', label: 'Лиды', data: cur.dates.map(d => cur.day[d].leads), borderColor: '#94a3b8', backgroundColor: '#94a3b8', borderWidth: 2, pointRadius: 2, tension: .3, yAxisID: 'y1', order: 0 } ] },
+    options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { labels: { color: tick, boxWidth: 12, font: { size: 11 } } }, tooltip: { callbacks: { label: x => x.dataset.label + ': ' + fmt(x.parsed.y) + (x.dataset.yAxisID === 'y' ? ' ₸' : '') } } },
+      scales: { x: { ticks: { color: tick, font: { size: 10 } }, grid: { display: false } },
+        y: { ticks: { color: tick, font: { size: 10 }, callback: v => v >= 1e6 ? (v / 1e6).toFixed(1) + ' млн' : fmt(v) }, grid: { color: grid } },
+        y1: { position: 'right', ticks: { color: tick, font: { size: 10 } }, grid: { display: false } } } } }));
+  const pcv = document.getElementById('rp-prod');
+  if (pcv) _ropPageCharts.push(new Chart(pcv.getContext('2d'), { type: 'doughnut',
+    data: { labels: prodParts.map(x => x[0]), datasets: [{ data: prodParts.map(x => x[1]), backgroundColor: ['#1a56db', '#b45309', '#db2777', '#94a3b8'], borderWidth: 0 }] },
+    options: { responsive: true, maintainAspectRatio: false, cutout: '62%',
+      plugins: { legend: { position: 'right', labels: { color: tick, boxWidth: 12, font: { size: 12 } } },
+        tooltip: { callbacks: { label: x => x.label + ': ' + fmtM(x.parsed) + ' (' + Math.round(x.parsed / Math.max(1, r.ropFact) * 100) + '%)' } } } } }));
+}
+window.openRopPage = openRopPage; window.closeRopPage = closeRopPage;
 
 function closeMgrModal() {
   document.getElementById('mgr-modal-overlay')?.classList.remove('open');
