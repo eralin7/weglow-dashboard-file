@@ -3920,13 +3920,15 @@ function _kpiColHTML(label, badge, kd, borderColor, periodType, opts) {
              { title: 'Расход ÷ касса с рекламы (привлечение + платное удержание)' })
     + detail('drr', 'Касса с рекламы', '#ca8a04', adCash === null ? null : fmtM(adCash), adCash === null ? '' : share(adCash, custCash),
              { title: 'Касса с рекламы = привлечение + платное удержание' });
-  // Раздел «Конверсия»: основная — первичных (первичные продажи ÷ первичные
-  // лиды), если есть разбивка; иначе прежняя общая. Внутри — когорта и повторных.
+  // Раздел «Конверсия»: основная — общая, все сделки ÷ все лиды (решение
+  // владельца, 26.12.2026). Внутри — первичных, когорта и повторных.
   const pctOf = (a, b) => b ? +(a / b * 100).toFixed(1) : null;
-  const convMain = cu ? pctOf(cu.newDeals, cu.primaryLeads) : kd.conv;
+  const convMain = kd.leads ? kd.conv : null;
   const pctTxt = v => v === null ? null : v + '%';
   const convDetail = !wide ? ''
-    : detail('conv', 'Когорта', '#16a34a', cu ? pctTxt(pctOf(cu.primaryBought, cu.primaryLeads)) : null, '',
+    : detail('conv', 'Первичных', '#16a34a', cu ? pctTxt(pctOf(cu.newDeals, cu.primaryLeads)) : null, '',
+             { title: 'Первичные продажи ÷ первичные лиды' })
+    + detail('conv', 'Когорта', '#0891b2', cu ? pctTxt(pctOf(cu.primaryBought, cu.primaryLeads)) : null, '',
              { title: 'Из первичных лидов периода уже купили (для свежих периодов ещё растёт)' })
     + detail('conv', 'Повторных', '#7c3aed', cu ? pctTxt(pctOf(cu.repeatDeals, cu.knownLeads)) : null, '',
              { title: 'Повторные продажи ÷ повторные лиды' });
@@ -3945,7 +3947,7 @@ function _kpiColHTML(label, badge, kd, borderColor, periodType, opts) {
     ${dealsDetail}
     ${row('ДРР', val(drr + '%', drrClrOf(drr)), wide ? (drrReal === null ? '' : `реальный ${drrReal}%`) : `расход ${fmtM(kd.adTotal)}`, sec('drr'))}
     ${drrDetail}
-    ${row(cu ? 'Конверсия перв.' : 'Конверсия', val(convMain === null ? '—' : convMain + '%', convMain === null ? 'var(--muted)' : (convMain >= 12 ? '#16a34a' : '#c0392b')), '', sec('conv'))}
+    ${row('Конверсия', val(convMain === null ? '—' : convMain + '%', convMain === null ? 'var(--muted)' : (convMain >= 12 ? '#16a34a' : '#c0392b')), '', sec('conv'))}
     ${convDetail}
     ${row('Средний чек', val(fmt(kd.avgCheck) + ' ₸', chkClr))}
     ${opts && opts.sellers && opts.sellers.n ? row('На 1 продажника', val(fmtM(opts.sellers.avg)), `${fmt(opts.sellers.n)} ${_ruPlural(opts.sellers.n, 'продажник', 'продажника', 'продажников')}`) : ''}
